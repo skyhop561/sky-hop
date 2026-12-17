@@ -1,0 +1,7 @@
+# Reference material stays on this computer only
+reference/
+*.jpg
+*.jpeg
+*.heic
+*.png
+.DS_Store

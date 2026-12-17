@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Sky Hop</title>
+<style>
+  html,body{margin:0;height:100%;background:#1e1e1e;overflow:hidden;touch-action:none;
+    font-family:ui-monospace,Menlo,Consolas,monospace;color:#eee;-webkit-user-select:none;user-select:none}
+  canvas{display:block;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#d9d9d9}
+  #ui{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+  .panel{pointer-events:auto;background:#2b2b2b;border:2px solid #777;padding:16px;width:min(340px,88vw);
+    max-height:86vh;overflow:auto;box-sizing:border-box}
+  .panel h1,.panel h2{margin:0 0 12px;font-size:18px}
+  .panel p{margin:6px 0;font-size:13px;line-height:1.4}
+  button{display:block;width:100%;margin:6px 0;padding:10px;font:inherit;font-size:14px;color:#eee;
+    background:#444;border:1px solid #888;text-align:left;cursor:pointer}
+  button:active{background:#666}
+  button.sel{border-color:#fff;background:#555}
+  .row{display:flex;gap:6px}.row button{text-align:center}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  td,th{padding:4px;border-bottom:1px solid #444;text-align:left}
+  .small{font-size:11px;color:#aaa}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui"></div>
+<script>
+'use strict';
+/* =========================================================
+   CONFIG - everything tunable lives here
+   ========================================================= */
+const W = 360, H = 640;                     // logical resolution
+
+const TUNING = {
+  gravity: 0.38, jumpVel: -11.5,            // apex ~174px
+  maxSpeed: 5.2, airControl: 0.18,
+  playerW: 34, playerH: 40,
+  platW: 58, platH: 12,
+  gapMin: 55, gapMax: 120, gapJitter: 20,   // keep gapMax+gapJitter well under apex
+  springChance: 0.08, springBoost: 1.75,
+  coinChance: 0.25, coinValue: 100, coinRadius: 22,
+  rampDistance: 30000,                      // px climbed to reach max difficulty
+  movingMax: 0.35, breakMax: 0.30,
+  moveSpeedMin: 0.8, moveSpeedMax: 2.2,
+  tiltRange: 25, deadzone: 2,               // degrees
+  rescueVel: -17,
+  lockThreshold: 0.35,                      // input needed to commit a direction (dirLock)
+  wallBounce: 0.9,                          // speed kept when bouncing off a wall (walls)
+  heightToScore: 0.1,                       // 10px climbed = 1 point
+  milestone: 2000,                          // px; used by Driven and Changeable
+  // Gamer D20: luck runs -1 (roll 1) to +1 (roll 20); natural 1 and 20 are pushed to +/-1.3
+  luckDifficulty: 0.25,                     // shifts effective difficulty by up to 25%
+  luckGap: 0.12,                            // platform gaps up to 12% wider or narrower
+  luckSprings: 0.9, luckCoins: 0.9,         // springs and coins from ~10% to ~190% of normal
+  luckCrit: 1.3,
+  luckUpScale: 0.5,                         // good rolls count half as much as bad ones
+  luckCurve: 0.6,                           // <1 pushes mid rolls outward so they are felt
+  d20Stick: 0.25                            // chance of staying in the same luck group is cut to 25% of normal
+};
+
+// Gamer D20 luck groups. w = relative weight (a fair die would be 1/5/8/5/1).
+const D20_GROUPS = [
+  {label:'Critical fail...', rolls:[1],              w:1.5},
+  {label:'Rough going',      rolls:[2,3,4,5,6],      w:5},
+  {label:'Steady',           rolls:[7,8,9,10,11,12,13,14], w:3},
+  {label:'Fortune smiles',   rolls:[15,16,17,18,19], w:7},
+  {label:'NATURAL 20!',      rolls:[20],             w:2}
+];
+
+// Players: placeholders so no personal details sit in a public repo.
+// defaultChar = index into CHARACTERS.
+const PLAYERS = [
+  {id:'p1', name:'Player 1', defaultChar:0}, {id:'p2', name:'Player 2', defaultChar:1},
+  {id:'p3', name:'Player 3', defaultChar:2}, {id:'p4', name:'Player 4', defaultChar:3},
+  {id:'p5', name:'Player 5', defaultChar:4}, {id:'p6', name:'Player 6', defaultChar:5},
+  {id:'p7', name:'Player 7', defaultChar:6}, {id:'p8', name:'Player 8', defaultChar:7}
+];
+
+const DEFAULT_MODS = {
+  speed:1, control:1, width:1, jump:1, springRate:1, shields:0, inputDelayMs:0,
+  regularity:1, ramp:1, pickupRadius:1, coinRate:1, platWidth:1, layoutSpan:0, layoutMin:0, dirLock:false, walls:false, breakBase:0, breakRate:1, drive:0, changeable:false, changeRange:0.2, gentle:0, view:0
+};
+
+// Provisional trait mappings (v0.2: exaggerated). The nanny is the reference (all defaults).
+const CHARACTERS = [
+  {id:'bassist',   name:'The bassist',      colour:'#c0392b', plus:'Quicker',   minus:'Less nice',
+   desc:'+35% top speed and 20% sharper steering. Springs are rare (50% of normal).', mods:{speed:1.35, control:1.2, springRate:0.5}},
+  {id:'painter',   name:'The painter',      colour:'#8e44ad', plus:'Nicer',     minus:'Smaller',
+   desc:'Springs two and a half times as common. Jumps 15% lower.', mods:{springRate:2.5, jump:0.85}},
+  {id:'architect', name:'The architect',    colour:'#2c3e50', plus:'Sturdy',    minus:'Indecisive',
+   desc:'Builds 20% wider platforms and survives three falls. Steering reacts 140ms late.', mods:{shields:3, inputDelayMs:140, platWidth:1.2}},
+  {id:'reader',    name:'The reader',       colour:'#16a085', plus:'Organised', minus:'Inflexible',
+   desc:'Evenly spaced platforms that always shift sideways. Commits to one direction per jump (arrow shows which). Bounces off walls instead of wrapping; a wall bounce reverses the commitment.', mods:{regularity:0.1, control:0.8, layoutSpan:160, layoutMin:50, dirLock:true, walls:true}},
+  {id:'chef',      name:'The chef',         colour:'#d35400', plus:'Relaxed',   minus:'Shy',
+   desc:'Difficulty ramps 40% slower. Coins appear a quarter as often.', mods:{ramp:0.6, coinRate:0.25}},
+  {id:'gamer',     name:'The gamer',        colour:'#27ae60', plus:'Driven',    minus:'Changeable',
+   desc:'+8% score per milestone. Each milestone a D20 re-rolls speed, control and the world ahead, and rarely lands on the same fortune twice running.', mods:{drive:0.08, changeable:true, changeRange:0.35}},
+  {id:'animal',    name:'The animal lover', colour:'#5d6d7e', plus:'Gentle',    minus:'Withdrawn',
+   desc:'Crumbling platforms hold twice and appear more often (20% to 50% of gaps). Heavily restricted view.',  mods:{gentle:2, view:0.38, breakBase:0.2, breakRate:1}},
+  {id:'nanny',     name:'The nanny',        colour:'#7f8c8d', plus:'Neutral',   minus:'Neutral',
+   desc:'Reference character. No modifiers.',                       mods:{}}
+];
+
+/* =========================================================
+   SCORES - local stub. Same async interface the online
+   backend will implement, so the swap is one object.
+   ========================================================= */
+/* =========================================================
+   ONLINE LEADERBOARD (Supabase). Leave url/key blank to play
+   offline. The publishable key is designed to be public: the
+   database rules only allow adding and reading scores.
+   ========================================================= */
+const GAME_VERSION = '0.6';
+const ONLINE = {
+  url: '',     // e.g. https://abcdefgh.supabase.co
+  key: ''      // publishable (anon) key
+};
+
+const LocalScores = {
+  key: 'skyhop.scores.v1',
+  _read() { try { return JSON.parse(localStorage.getItem(this.key)) || []; } catch (e) { return []; } },
+  async submit(rec) {
+    const all = this._read(); all.push(rec);
+    try { localStorage.setItem(this.key, JSON.stringify(all)); } catch (e) {}
+  },
+  async overall(n = 10) { return this._read().sort((a,b) => b.score - a.score).slice(0, n); },
+  async bestBy(field) {
+    const best = {};
+    for (const r of this._read()) if (!best[r[field]] || r.score > best[r[field]].score) best[r[field]] = r;
+    return Object.values(best).sort((a,b) => b.score - a.score);
+  }
+};
+
+const OnlineScores = {
+  pendingKey: 'skyhop.pending.v1',
+  _headers() { return { apikey: ONLINE.key, 'Content-Type': 'application/json' }; },
+  async _get(path) {
+    const r = await fetch(ONLINE.url + '/rest/v1/' + path, { headers: this._headers() });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  },
+  _pending() { try { return JSON.parse(localStorage.getItem(this.pendingKey)) || []; } catch (e) { return []; } },
+  _setPending(a) { try { localStorage.setItem(this.pendingKey, JSON.stringify(a)); } catch (e) {} },
+  async _post(rows) {
+    const r = await fetch(ONLINE.url + '/rest/v1/runs', {
+      method: 'POST', headers: Object.assign({ Prefer: 'return=minimal' }, this._headers()), body: JSON.stringify(rows) });
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + await r.text());
+  },
+  async flush() {
+    const q = this._pending(); if (!q.length) return;
+    try { await this._post(q); this._setPending([]); } catch (e) {}
+  },
+  async submit(rec) {
+    const q = this._pending(); q.push(rec);
+    try { await this._post(q); this._setPending([]); this.lastError = null; }
+    catch (e) { this._setPending(q); this.lastError = 'Offline: score saved on this phone and will upload next time. (' + e.message + ')'; console.warn(e); }
+  },
+  async overall(n = 10) { return this._get('runs?select=player,character,score&order=score.desc&limit=' + n); },
+  async bestBy(field) { return this._get((field === 'character' ? 'best_by_character' : 'best_by_player') + '?select=player,character,score&order=score.desc'); }
+};
+
+const isOnline = () => !!(ONLINE.url && ONLINE.key);
+const Scores = {
+  submit: rec => isOnline() ? OnlineScores.submit(rec) : LocalScores.submit(rec),
+  overall: n => isOnline() ? OnlineScores.overall(n) : LocalScores.overall(n),
+  bestBy: f => isOnline() ? OnlineScores.bestBy(f) : LocalScores.bestBy(f)
+};
+if (isOnline()) OnlineScores.flush();
+
+const Prefs = {
+  get(k){ try { return localStorage.getItem('skyhop.'+k); } catch(e){ return null; } },
+  set(k,v){ try { localStorage.setItem('skyhop.'+k, v); } catch(e){} }
+};
+
+/* =========================================================
+   INPUT - tilt, keyboard, touch-hold fallback
+   ========================================================= */
+const Input = {
+  tilt: null, keys: {left:false,right:false}, touch: 0,
+  value() {
+    if (this.keys.left || this.keys.right) return (this.keys.right?1:0) - (this.keys.left?1:0);
+    if (this.touch) return this.touch;
+    if (this.tilt !== null) {
+      let g = this.tilt;
+      if (Math.abs(g) < TUNING.deadzone) return 0;
+      return Math.max(-1, Math.min(1, g / TUNING.tiltRange));
+    }
+    return 0;
+  }
+};
+addEventListener('keydown', e => {
+  if (['ArrowLeft','a','A'].includes(e.key)) Input.keys.left = true;
+  if (['ArrowRight','d','D'].includes(e.key)) Input.keys.right = true;
+});
+addEventListener('keyup', e => {
+  if (['ArrowLeft','a','A'].includes(e.key)) Input.keys.left = false;
+  if (['ArrowRight','d','D'].includes(e.key)) Input.keys.right = false;
+});
+addEventListener('deviceorientation', e => { if (e.gamma !== null) Input.tilt = e.gamma; });
+const canvas = document.getElementById('c');
+canvas.addEventListener('touchstart', e => {
+  if (Input.tilt !== null) return;             // tilt available: ignore touch steering
+  const t = e.touches[0]; Input.touch = t.clientX < innerWidth/2 ? -1 : 1;
+}, {passive:true});
+canvas.addEventListener('touchend', () => { Input.touch = 0; }, {passive:true});
+
+async function requestMotion() {
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' &&
+        typeof DeviceOrientationEvent.requestPermission === 'function') {
+      await DeviceOrientationEvent.requestPermission();   // iOS; must follow a tap
+    }
+  } catch (e) { /* denied: touch/keyboard fallback */ }
+}
+
+/* =========================================================
+   RENDER SETUP
+   ========================================================= */
+const ctx = canvas.getContext('2d');
+let scale = 1;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  scale = Math.min(innerWidth / W, innerHeight / H);
+  canvas.style.width = (W*scale) + 'px'; canvas.style.height = (H*scale) + 'px';
+  canvas.width = Math.round(W*scale*dpr); canvas.height = Math.round(H*scale*dpr);
+  ctx.setTransform(scale*dpr, 0, 0, scale*dpr, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+/* =========================================================
+   GAME STATE
+   ========================================================= */
+const DEBUG = new URLSearchParams(location.search).has('debug');
+let G = null;               // current run
+let mode = 'menu';          // menu | play | over
+let player = null, charIdx = 0;
+
+function newRun(ci) {
+  const ch = CHARACTERS[ci];
+  const m = Object.assign({}, DEFAULT_MODS, ch.mods);
+  const startY = H - 60;
+  G = {
+    ch, m, startY,
+    jumpV: TUNING.jumpVel * Math.sqrt(m.jump),             // jump is a height multiplier
+    p: { x: W/2, y: startY, vx: 0, vy: TUNING.jumpVel * Math.sqrt(m.jump), w: TUNING.playerW * m.width, h: TUNING.playerH },
+    curSpeed: m.speed, curControl: m.control,
+    camY: 0, height: 0, score: 0, coins: 0, shields: m.shields,
+    platforms: [], coinsList: [], nextY: startY,
+    milestone: 0, rolls: [], luck: 0, luckGroup: 2, lockDir: 0, lastPlatX: W/2, inputBuf: [], toast: null, toastT: 0, t: 0
+  };
+  G.platforms.push({x: 0, y: startY, w: W, type:'normal'});
+  spawnUntil(-H);
+}
+
+function rand(a,b){ return a + Math.random()*(b-a); }
+function difficulty(worldY) {
+  const climbed = G.startY - worldY;
+  return Math.min(1, climbed * G.m.ramp / TUNING.rampDistance);
+}
+
+function spawnUntil(topY) {
+  const T = TUNING, m = G.m;
+  while (G.nextY > topY) {
+    const L = G.luck;
+    const d = Math.max(0, Math.min(1, difficulty(G.nextY) - T.luckDifficulty * L));
+    let gap = (T.gapMin + (T.gapMax - T.gapMin)*d + rand(-1,1)*T.gapJitter*m.regularity) * (1 - T.luckGap * L);
+    const apex = G.jumpV * G.jumpV / (2 * T.gravity);
+    gap = Math.max(40, Math.min(T.gapMax + T.gapJitter, 0.92 * apex, gap));   // always reachable
+    G.nextY -= gap;
+    const w = T.platW * (1 - 0.3*d) * m.platWidth;
+    const moving = Math.random() < T.movingMax * d;
+    let px;
+    if (m.layoutSpan) {               // Organised: always shift sideways, bounce off the edges
+      const mag = rand(m.layoutMin, m.layoutSpan), dir = Math.random() < 0.5 ? -1 : 1;
+      let c = G.lastPlatX + dir*mag;
+      if (c - w/2 < 0 || c + w/2 > W) c = G.lastPlatX - dir*mag;
+      c = Math.max(w/2, Math.min(W - w/2, c));
+      px = c - w/2;
+    } else px = rand(0, W - w);
+    G.lastPlatX = px + w/2;
+    const plat = { x: px, y: G.nextY, w, type: moving ? 'moving' : 'normal',
+      vx: moving ? rand(T.moveSpeedMin, T.moveSpeedMax) * (Math.random()<0.5?-1:1) : 0,
+      spring: Math.random() < T.springChance * m.springRate * Math.max(0.05, 1 + T.luckSprings * L) };
+    G.platforms.push(plat);
+    if (Math.random() < T.coinChance * m.coinRate * Math.max(0.05, 1 + T.luckCoins * L))
+      G.coinsList.push({ x: plat.x + w/2, y: plat.y - rand(50, 90), taken:false });
+    // decoy crumbling platform mid-gap; never part of the guaranteed path
+    if (Math.random() < Math.min(0.9, (m.breakBase + T.breakMax * d) * m.breakRate))
+      G.platforms.push({ x: rand(0, W - w), y: G.nextY + gap/2, w, type:'break', cracked:false, broken:false, fallVy:0 });
+  }
+}
+
+function toast(msg){ G.toast = msg; G.toastT = 90; }
+
+function step() {
+  const T = TUNING, m = G.m, p = G.p;
+  G.t++;
+
+  // input with optional delay (Indecisive)
+  G.inputBuf.push(Input.value());
+  const delayFrames = Math.round(m.inputDelayMs / (1000/60));
+  while (G.inputBuf.length > delayFrames + 1) G.inputBuf.shift();
+  let inp = G.inputBuf[0], coast = false;
+  if (m.dirLock) {                  // Inflexible: commit to one direction per jump
+    if (G.lockDir === 0) {
+      if (Math.abs(inp) >= T.lockThreshold) G.lockDir = Math.sign(inp); else inp = 0;
+    }
+    if (G.lockDir !== 0 && Math.sign(inp) === -G.lockDir) { inp = 0; coast = true; }   // reverse input ignored: keep momentum
+  }
+
+  const target = inp * T.maxSpeed * G.curSpeed;
+  if (!coast) p.vx += (target - p.vx) * T.airControl * G.curControl;
+  p.x += p.vx;
+  if (m.walls) {                    // hard walls: bounce and flip the commitment
+    if (p.x - p.w/2 < 0)  { p.x = p.w/2;     p.vx =  Math.abs(p.vx) * T.wallBounce; if (m.dirLock) G.lockDir = 1; }
+    if (p.x + p.w/2 > W)  { p.x = W - p.w/2; p.vx = -Math.abs(p.vx) * T.wallBounce; if (m.dirLock) G.lockDir = -1; }
+  } else {
+    if (p.x < -p.w/2) p.x += W; if (p.x > W + p.w/2) p.x -= W;   // screen wrap
+  }
+
+  const prevY = p.y;
+  p.vy += T.gravity; p.y += p.vy;
+
+  // platform landing (only when falling, crossing the top edge)
+  if (p.vy > 0) {
+    for (const pl of G.platforms) {
+      if (pl.broken) continue;
+      if (prevY <= pl.y && p.y >= pl.y && p.x + p.w/2 > pl.x && p.x - p.w/2 < pl.x + pl.w) {
+        if (pl.type === 'break') {
+          if ((pl.holds || 0) < m.gentle) { pl.holds = (pl.holds || 0) + 1; pl.cracked = true; }
+          else { pl.broken = true; continue; }    // falls through, no bounce
+        }
+        p.y = pl.y;
+        p.vy = G.jumpV * (pl.spring ? T.springBoost : 1);
+        G.lockDir = 0;
+        break;
+      }
+    }
+  }
+
+  for (const pl of G.platforms) {
+    if (pl.type === 'moving') { pl.x += pl.vx; if (pl.x < 0 || pl.x + pl.w > W) pl.vx *= -1; }
+    if (pl.broken) { pl.fallVy += T.gravity; pl.y += pl.fallVy; }
+  }
+
+  // coins
+  const r = T.coinRadius * m.pickupRadius;
+  for (const c of G.coinsList) {
+    if (!c.taken && Math.hypot(c.x - p.x, c.y - (p.y - p.h/2)) < r) {
+      c.taken = true; G.coins++; G.score += T.coinValue;
+    }
+  }
+
+  // height, score, milestones
+  const climbed = G.startY - p.y;
+  if (climbed > G.height) {
+    const dh = climbed - G.height; G.height = climbed;
+    const mult = 1 + m.drive * G.milestone;
+    G.score += dh * T.heightToScore * mult;
+  }
+  const ms = Math.floor(G.height / T.milestone);
+  if (ms > G.milestone) {
+    G.milestone = ms;
+    if (m.changeable) {
+      const wts = D20_GROUPS.map((g,j) => g.w * (j === G.luckGroup ? T.d20Stick : 1));
+      let x = Math.random() * wts.reduce((a,b) => a+b), gi = 0;
+      while (x > wts[gi]) { x -= wts[gi]; gi++; }
+      G.luckGroup = gi;
+      const grp = D20_GROUPS[gi], roll = grp.rolls[Math.floor(Math.random()*grp.rolls.length)];
+      const R = m.changeRange;
+      G.curSpeed = m.speed * (1 - R + 2*R*(roll-1)/19);
+      G.curControl = m.control * (1 - R + 2*R*Math.random());
+      const base = (roll - 10.5) / 9.5;
+      G.luck = roll === 20 ? T.luckCrit : roll === 1 ? -T.luckCrit : Math.sign(base) * Math.pow(Math.abs(base), T.luckCurve);
+      if (G.luck > 0) G.luck *= T.luckUpScale;
+      // regenerate everything above the screen so the roll takes effect immediately
+      G.platforms = G.platforms.filter(pl => pl.y >= G.camY - 10);
+      G.coinsList = G.coinsList.filter(c => c.y >= G.camY - 10);
+      G.nextY = Math.min(...G.platforms.filter(pl => pl.type !== 'break').map(pl => pl.y));
+      G.rolls.push(roll);
+      toast('D20: ' + roll + ' - ' + grp.label);
+    } else if (m.drive) toast('Drive x' + (1 + m.drive*ms).toFixed(2));
+  }
+
+  // camera follows upward only
+  G.camY = Math.min(G.camY, p.y - H*0.45);
+  spawnUntil(G.camY - H*0.5);
+  const cull = G.camY + H + 200;
+  G.platforms = G.platforms.filter(pl => pl.y < cull);
+  G.coinsList = G.coinsList.filter(c => c.y < cull && !c.taken);
+
+  // falling off the bottom
+  if (p.y - p.h > G.camY + H) {
+    if (G.shields > 0) { G.shields--; p.y = G.camY + H; p.vy = T.rescueVel; G.lockDir = 0; toast('Sturdy!'); }
+    else return endRun();
+  }
+  if (G.toastT > 0) G.toastT--;
+}
+
+function draw() {
+  ctx.fillStyle = '#d9d9d9'; ctx.fillRect(0,0,W,H);
+  if (!G) return;
+  ctx.save(); ctx.translate(0, -G.camY);
+  const T = TUNING;
+  for (const pl of G.platforms) {
+    ctx.fillStyle = pl.type === 'moving' ? '#3a6ea5' : pl.type === 'break' ? (pl.cracked ? '#b08968' : '#8d6748') : '#555';
+    ctx.fillRect(pl.x, pl.y, pl.w, T.platH);
+    if (pl.spring) { ctx.fillStyle = '#e0b000'; ctx.fillRect(pl.x + pl.w/2 - 7, pl.y - 8, 14, 8); }
+  }
+  ctx.fillStyle = '#e0b000';
+  for (const c of G.coinsList) { ctx.beginPath(); ctx.arc(c.x, c.y, 7, 0, Math.PI*2); ctx.fill(); }
+  const p = G.p;
+  ctx.fillStyle = G.ch.colour;
+  ctx.fillRect(p.x - p.w/2, p.y - p.h, p.w, p.h);
+  if (!G.m.walls) {
+    if (p.x - p.w/2 < 0) ctx.fillRect(p.x - p.w/2 + W, p.y - p.h, p.w, p.h);   // wrap ghost
+    if (p.x + p.w/2 > W) ctx.fillRect(p.x - p.w/2 - W, p.y - p.h, p.w, p.h);
+  }
+  if (G.m.dirLock) {               // commitment arrow above the head
+    const ay = p.y - p.h - 10;
+    ctx.fillStyle = G.lockDir ? '#111' : 'rgba(0,0,0,0.25)';
+    ctx.beginPath();
+    if (G.lockDir) { const d = G.lockDir; ctx.moveTo(p.x + d*9, ay); ctx.lineTo(p.x - d*6, ay - 7); ctx.lineTo(p.x - d*6, ay + 7); }
+    else { ctx.arc(p.x, ay, 4, 0, Math.PI*2); }
+    ctx.fill();
+    ctx.fillStyle = G.ch.colour;
+  }
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 14px monospace'; ctx.textAlign = 'center';
+  ctx.fillText(G.ch.name.replace('The ','')[0].toUpperCase(), p.x, p.y - p.h/2 + 5);
+  ctx.restore();
+
+  if (G.m.view) {   // Withdrawn: vignette around the player
+    const sy = p.y - G.camY - p.h/2, rad = H * G.m.view;
+    const g = ctx.createRadialGradient(p.x, sy, rad*0.55, p.x, sy, rad);
+    g.addColorStop(0, 'rgba(20,20,20,0)'); g.addColorStop(1, 'rgba(20,20,20,0.95)');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  }
+
+  // HUD
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0,0,W,28);
+  ctx.fillStyle = '#fff'; ctx.font = '13px monospace'; ctx.textAlign = 'left';
+  ctx.fillText('Score ' + Math.floor(G.score), 8, 19);
+  ctx.textAlign = 'right';
+  ctx.fillText(Math.floor(G.height*T.heightToScore) + 'm' + (G.shields ? '  shield' : ''), W-8, 19);
+  if (G.toastT > 0) {
+    ctx.textAlign = 'center'; ctx.font = 'bold 20px monospace';
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillText(G.toast, W/2+1, 81); ctx.fillStyle = '#fff'; ctx.fillText(G.toast, W/2, 80);
+  }
+  if (DEBUG) {
+    ctx.textAlign = 'left'; ctx.font = '11px monospace'; ctx.fillStyle = '#000';
+    const lines = ['diff ' + difficulty(G.p.y).toFixed(2), 'spd ' + G.curSpeed.toFixed(2) + ' ctl ' + G.curControl.toFixed(2),
+      'in ' + Input.value().toFixed(2) + ' tilt ' + (Input.tilt===null?'n/a':Input.tilt.toFixed(1)),
+      'plats ' + G.platforms.length];
+    lines.forEach((l,i) => ctx.fillText(l, 8, 46 + i*13));
+  }
+}
+
+/* =========================================================
+   LOOP - fixed 60Hz timestep
+   ========================================================= */
+let last = performance.now(), acc = 0;
+function frame(now) {
+  acc += Math.min(0.1, (now - last) / 1000); last = now;
+  while (acc >= 1/60) { if (mode === 'play') step(); acc -= 1/60; }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* =========================================================
+   UI SCREENS
+   ========================================================= */
+const ui = document.getElementById('ui');
+function show(html) { ui.innerHTML = html ? '<div class="panel">' + html + '</div>' : ''; }
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function screenTitle() {
+  mode = 'menu';
+  show('<h1>Sky Hop</h1><p class="small">Grey box build. Tilt to steer, or use arrow keys.</p>' +
+       '<button id="go">Tap to start</button>');
+  document.getElementById('go').onclick = async () => { await requestMotion(); screenPlayer(); };
+}
+
+function screenPlayer() {
+  const lastId = Prefs.get('player');
+  show('<h2>Who is playing?</h2>' + PLAYERS.map((pl,i) =>
+    '<button data-i="'+i+'" class="'+(pl.id===lastId?'sel':'')+'">'+esc(pl.name)+'</button>').join(''));
+  ui.querySelectorAll('button').forEach(b => b.onclick = () => {
+    player = PLAYERS[+b.dataset.i]; Prefs.set('player', player.id);
+    charIdx = player.defaultChar; screenChar();
+  });
+}
+
+function screenChar() {
+  show('<h2>Choose character</h2>' + CHARACTERS.map((c,i) =>
+    '<button data-i="'+i+'" class="'+(i===charIdx?'sel':'')+'"><b style="color:'+c.colour+'">&#9632;</b> ' +
+    esc(c.name) + '<br><span class="small">+ ' + esc(c.plus) + ' / - ' + esc(c.minus) + '. ' + esc(c.desc) + '</span></button>').join('') +
+    '<div class="row"><button id="back">Back</button><button id="lb">Scores</button></div>');
+  ui.querySelectorAll('button[data-i]').forEach(b => b.onclick = () => { charIdx = +b.dataset.i; startRun(); });
+  document.getElementById('back').onclick = screenPlayer;
+  document.getElementById('lb').onclick = () => screenBoard('overall', screenChar);
+}
+
+function startRun() { newRun(charIdx); mode = 'play'; show(''); }
+
+function endRun() {
+  mode = 'over';
+  const score = Math.floor(G.score), coinPts = G.coins * TUNING.coinValue;
+  const rec = { player: player.name, character: G.ch.name, score,
+                height: Math.floor(G.height*TUNING.heightToScore), coins: G.coins,
+                height_points: score - coinPts, coin_points: coinPts,
+                duration_s: Math.round(G.t / 60), saves_used: G.m.shields - G.shields,
+                d20_rolls: G.rolls, version: GAME_VERSION };
+  show('<h2>Game over</h2><p>Score <b>' + rec.score + '</b> &middot; ' + rec.height + 'm &middot; ' + rec.coins + ' coins</p>' +
+       '<p>Playing as <b>' + esc(player.name) + '</b> with ' + esc(G.ch.name) + '.</p>' +
+       '<button id="save">Save score</button><button id="change">Not me - change player</button>' +
+       '<button id="skip">Discard</button>');
+  document.getElementById('save').onclick = async () => { await Scores.submit(rec); screenBoard('overall', screenAfter); };
+  document.getElementById('change').onclick = () => {
+    show('<h2>Save as...</h2>' + PLAYERS.map((pl,i) => '<button data-i="'+i+'">'+esc(pl.name)+'</button>').join(''));
+    ui.querySelectorAll('button').forEach(b => b.onclick = async () => {
+      player = PLAYERS[+b.dataset.i]; Prefs.set('player', player.id);
+      rec.player = player.name; await Scores.submit(rec); screenBoard('overall', screenAfter);
+    });
+  };
+  document.getElementById('skip').onclick = screenAfter;
+}
+
+function screenAfter() {
+  show('<h2>Again?</h2><button id="again">Play again (' + esc(CHARACTERS[charIdx].name) + ')</button>' +
+       '<button id="char">Change character</button><button id="pl">Change player</button>');
+  document.getElementById('again').onclick = startRun;
+  document.getElementById('char').onclick = screenChar;
+  document.getElementById('pl').onclick = screenPlayer;
+}
+
+async function screenBoard(view, backFn) {
+  show('<h2>Leaderboard</h2><p class="small">Loading...</p>');
+  let rows = [], err = '';
+  try {
+    rows = view === 'overall' ? await Scores.overall(10)
+         : view === 'character' ? await Scores.bestBy('character') : await Scores.bestBy('player');
+  } catch (e) { err = 'Could not reach the leaderboard (' + e.message + ').'; console.warn(e); }
+  const tab = (v, label) => '<button data-v="'+v+'" class="'+(v===view?'sel':'')+'">'+label+'</button>';
+  show('<h2>Leaderboard</h2><div class="row">' + tab('overall','Top 10') + tab('character','By character') + tab('player','By player') + '</div>' +
+       (rows.length ? '<table><tr><th>#</th><th>Player</th><th>Character</th><th>Score</th></tr>' +
+         rows.map((r,i) => '<tr><td>'+(i+1)+'</td><td>'+esc(r.player)+'</td><td>'+esc(r.character.replace('The ',''))+'</td><td>'+r.score+'</td></tr>').join('') +
+         '</table>' : '<p class="small">No scores yet.</p>') +
+       (err ? '<p class="small">' + err + '</p>' : '') +
+       (isOnline() && OnlineScores.lastError ? '<p class="small">' + esc(OnlineScores.lastError) + '</p>' : '') +
+       '<p class="small">' + (isOnline() ? 'Family leaderboard (online).' : 'Offline mode: scores stored on this device only.') + ' v' + GAME_VERSION + '</p><button id="back">Continue</button>');
+  ui.querySelectorAll('button[data-v]').forEach(b => b.onclick = () => screenBoard(b.dataset.v, backFn));
+  document.getElementById('back').onclick = backFn;
+}
+
+screenTitle();
+</script>
+</body>
+</html>
