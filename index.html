@@ -113,7 +113,7 @@ const CHARACTERS = [
    offline. The publishable key is designed to be public: the
    database rules only allow adding and reading scores.
    ========================================================= */
-const GAME_VERSION = '0.6';
+const GAME_VERSION = '0.7';
 const ONLINE = {
   url: 'https://xpmmgatfpskfpfgyymng.supabase.co',
   key: 'sb_publishable_t3K4hQYlvkLlokbWrma4Mg_w1en9NZa'   // publishable key: public by design
@@ -217,6 +217,130 @@ async function requestMotion() {
 }
 
 /* =========================================================
+   SPRITES - 16x26 pixel characters drawn in code.
+   Each look is data: hair, face, clothes, prop. Edit freely.
+   ========================================================= */
+const SPR_W = 16, SPR_H = 27, SPR_TOP = 3;     // 2 rows of headroom (hats, raised props)
+const SPR_BASE = { skin:'#f0c39e', skinShade:'#d9a47f', eye:'#222', mouth:'#a5524a' };
+
+const LOOKS = {
+  bassist:   { hair:'#6b4a2b', hairStyle:'short',  top:'hoops',    topA:'#1f4fa8', topB:'#f2c230', collar:'#ffffff',
+               legs:'#c9b58a', shoes:'#5a3a22', prop:'bass' },
+  painter:   { hair:'#3b2414', hairStyle:'plait',  top:'dress',    topA:'#3a6fc4', topB:'#ffffff', topC:'#f2d24a',
+               legs:'#2b3d66', shoes:'#1b1b1f', prop:'palette' },
+  architect: { hair:'#7d7468', hairStyle:'short',  top:'polo',     topA:'#1c1c1c', topB:'#3a3a3a',
+               legs:'#3d5a8a', shoes:'#3a2b20', prop:'laser' },
+  reader:    { hair:'#3b2a1e', hairStyle:'bob', greys:'#a8a8a8', top:'knit', topA:'#b8323a', topB:'#8f2229',
+               legs:'#3d5a8a', shoes:'#e8e8e8', prop:'book' },
+  chef:      { hair:'#2b2118', hairStyle:'short',  top:'tee',      topA:'#f2f2f2', topB:'#cfcfcf', glasses:true, stubble:true, hat:'chef',
+               legs:'#34507d', shoes:'#222222', prop:'knife' },
+  gamer:     { hair:'#b08a3a', hairStyle:'ponytail', top:'coat',   topA:'#6b6a3a', topB:'#4a4926',
+               legs:'#34507d', shoes:'#4a3626', prop:'d20' },
+  animal:    { hair:'#1c140f', hairStyle:'dreads', top:'tee',      topA:'#262626', topB:'#1a1a1a', logo:'#bdbdbd', tattoo:'#3b5b85',
+               legs:'#3d5a8a', shoes:'#111111', prop:'pom' },
+  nanny:     { hair:'#cfcfcf', hairStyle:'bob',    top:'cardigan', topA:'#2f8f8a', topB:'#f4f1ea', trim:'#1f6b67',
+               legs:'#a89a80', shoes:'#5a4632', prop:'teddy' }
+};
+
+function drawLook(g, L, pose) {                 // pose: 'up' (rising) or 'down' (falling)
+  const B = SPR_BASE;
+  const r = (x,y,w,h,c) => { g.fillStyle = c; g.fillRect(x,y,w,h); };
+  const p = (x,y,c) => r(x,y,1,1,c);
+  const shortSleeves = L.top === 'tee' || L.top === 'polo';
+
+  // legs and shoes
+  const legTop = L.top === 'dress' ? 19 : L.top === 'coat' ? 18 : 17;
+  if (pose === 'up') { r(5,legTop,2,20-legTop,L.legs); r(9,legTop,2,20-legTop,L.legs); r(4,20,3,2,L.shoes); r(9,20,3,2,L.shoes); }
+  else               { r(5,legTop,2,22-legTop,L.legs); r(9,legTop,2,22-legTop,L.legs); r(4,22,3,2,L.shoes); r(9,22,3,2,L.shoes); }
+
+  // arms
+  const arm = (x,y,w,h,vertical) => {
+    r(x,y,w,h, shortSleeves ? B.skin : L.topA);
+    if (shortSleeves) vertical ? r(x,y+h-2,w,2,L.topA) : r(x+(x < 8 ? w-1 : 0),y,1,h,L.topA);
+    if (L.tattoo) { p(x, y+(vertical?1:0), L.tattoo); p(x+w-1, y+h-1, L.tattoo); if (vertical) p(x+1, y+3, L.tattoo); }
+  };
+  if (pose === 'up') { arm(2,5,2,6,true); arm(12,5,2,6,true); r(2,4,2,1,B.skin); r(12,4,2,1,B.skin); }
+  else               { arm(1,11,3,2,false); arm(12,11,3,2,false); r(0,11,1,2,B.skin); r(15,11,1,2,B.skin); }
+
+  // torso
+  switch (L.top) {
+    case 'hoops':    for (let y = 10; y < 17; y++) r(4,y,8,1, Math.floor((y-10)/2) % 2 ? L.topB : L.topA);
+                     r(5,10,6,1,L.collar); p(7,11,L.collar); p(8,11,L.collar); break;
+    case 'knit':     r(4,10,8,7,L.topA); for (let y = 11; y < 16; y += 2) { p(5,y,L.topB); p(7,y+1,L.topB); p(9,y,L.topB); p(10,y+1,L.topB); }
+                     r(4,16,8,1,L.topB); r(6,10,4,1,L.topB); break;
+    case 'polo':     r(4,10,8,7,L.topA); p(5,10,L.topB); p(10,10,L.topB); r(7,10,2,1,B.skin); r(7,11,1,2,L.topB); p(8,11,'#cfcfcf'); break;
+    case 'tee':      r(4,10,8,7,L.topA); r(11,10,1,7,L.topB); r(7,10,2,1,B.skin);
+                     if (L.logo) { r(6,12,4,2,L.logo); p(7,12,L.topA); p(8,13,L.topA); } break;
+    case 'coat':     r(4,10,8,9,L.topA); r(7,10,2,9,L.topB); r(7,10,2,1,L.topA); p(5,15,L.topB); p(10,15,L.topB); r(4,10,1,9,L.topB); break;
+    case 'dress':    r(4,10,8,7,L.topA); r(3,17,10,2,L.topA);
+                     [[5,11],[9,12],[6,14],[10,15],[4,17],[8,17],[11,18],[6,18]].forEach(([x,y],i) => p(x,y, i % 2 ? L.topC : L.topB)); break;
+    case 'cardigan': r(4,10,8,7,L.topA); r(7,10,2,7,L.topB); p(6,12,L.trim); p(6,14,L.trim); r(4,16,8,1,L.trim); break;
+  }
+
+  // head and face
+  r(4,2,8,8,B.skin); r(11,3,1,7,B.skinShade);
+  p(6,6,B.eye); p(9,6,B.eye); r(7,8,2,1,B.mouth);
+  if (L.stubble) [[5,8],[6,9],[9,9],[10,8],[7,9],[8,9]].forEach(([x,y]) => p(x,y,'#b48d72'));
+  if (L.glasses) { const f = '#4a4a4a'; r(5,5,6,1,f); p(5,6,f); p(7,6,f); p(8,6,f); p(10,6,f); p(6,5,'#9a9a9a'); p(9,5,'#9a9a9a'); }
+
+  // hair
+  switch (L.hairStyle) {
+    case 'short':    r(4,1,8,2,L.hair); p(4,3,L.hair); p(11,3,L.hair); p(5,3,L.hair); break;
+    case 'bob':      r(3,1,10,2,L.hair); r(3,3,1,6,L.hair); r(12,3,1,6,L.hair); r(4,3,8,1,L.hair); break;
+    case 'ponytail': r(4,1,8,2,L.hair); p(4,3,L.hair); p(11,3,L.hair); r(12,2,2,1,L.hair); r(13,3,1,5,L.hair); break;
+    case 'plait':    r(3,1,10,2,L.hair); r(4,3,8,1,L.hair); r(3,3,1,4,L.hair); r(12,3,1,4,L.hair);
+                     for (let y = 7; y < 16; y++) r(12 + (y % 2), y, 1, 1, y % 2 ? L.hair : '#2a190d');      // plait over the shoulder
+                     p(13,16,'#e04a6a'); break;                                                            // hair tie
+    case 'dreads':   r(3,1,10,2,L.hair); r(4,3,8,1,L.hair);
+                     [[2,3,9],[3,3,10],[12,3,10],[13,3,9],[4,4,1],[11,4,1]].forEach(([x,y,h]) => {
+                       for (let i = 0; i < h; i++) p(x, y+i, i % 3 === 2 ? '#3a2a1f' : L.hair); });
+                     p(2,12,'#c8a24a'); p(13,12,'#c8a24a'); break;                                          // beads
+  }
+  if (L.greys) { r(5,1,1,3,L.greys); r(9,1,1,2,L.greys); r(3,4,1,3,L.greys); r(12,5,1,3,L.greys); }
+
+  // hats
+  if (L.hat === 'chef') {
+    r(4,-2,8,1,'#b9b9b9'); r(3,-1,10,2,'#ffffff'); r(4,-2,8,1,'#ffffff'); p(3,-2,'#b9b9b9'); p(12,-2,'#b9b9b9');
+    r(2,-1,1,2,'#b9b9b9'); r(13,-1,1,2,'#b9b9b9'); r(4,1,8,2,'#e6e6e6'); r(4,3,8,1,'#b9b9b9'); p(7,-1,'#e9e9e9'); p(10,0,'#e9e9e9');
+    r(4,-3,8,1,'#b9b9b9'); }
+
+  // props
+  switch (L.prop) {
+    case 'bass':
+      r(6,13,5,4,'#141414'); r(7,14,3,2,'#e8e8e8'); p(8,14,'#141414');
+      [[11,12],[12,11],[13,10],[14,9]].forEach(([x,y]) => p(x,y,'#2a2a2a')); r(14,7,2,2,'#141414'); break;
+    case 'palette':
+      if (pose === 'up') { r(0,1,4,3,'#c89a5a'); p(1,2,'#7a5530'); p(0,1,'#e03030'); p(2,1,'#2f6fd0'); p(3,2,'#f2c230'); p(3,3,'#3aa655'); }
+      else               { r(0,13,4,3,'#c89a5a'); p(1,14,'#7a5530'); p(0,13,'#e03030'); p(2,13,'#2f6fd0'); p(3,14,'#f2c230'); p(3,15,'#3aa655'); } break;
+    case 'laser':
+      r(9,14,3,3,'#f2c230'); p(10,15,'#222'); p(12,15,'#e03030'); p(14,15,'#e03030'); break;
+    case 'book':
+      r(5,13,6,4,'#3a4a6b'); r(6,13,4,3,'#f4efe2'); r(8,13,1,3,'#9b9b9b'); break;
+    case 'knife':
+      if (pose === 'up') { r(13,0,1,3,'#d9dde3'); p(13,3,'#3a2414'); }
+      else               { p(15,13,'#3a2414'); r(15,14,1,3,'#d9dde3'); } break;
+    case 'd20':
+      r(11,14,4,3,'#7b4fd6'); r(12,13,2,1,'#7b4fd6'); r(12,17,2,1,'#5a36a8'); p(12,14,'#b79cf0'); p(13,15,'#ffffff'); break;
+    case 'pom':
+      r(0,20,4,3,'#e8963c'); r(1,18,3,3,'#f0a850'); p(1,17,'#e8963c'); p(3,17,'#e8963c'); p(2,19,'#222'); p(0,19,'#5a3a22'); p(4,20,'#f0a850'); break;
+    case 'teddy':
+      r(6,13,4,4,'#9a6a3c'); p(6,12,'#9a6a3c'); p(9,12,'#9a6a3c'); r(7,15,2,1,'#d7b48a'); p(7,14,'#222'); p(8,14,'#222'); break;
+  }
+}
+
+const SPRITE_CACHE = {};
+function getSprite(id, pose) {
+  const k = id + ':' + pose;
+  if (!SPRITE_CACHE[k]) {
+    const c = document.createElement('canvas'); c.width = SPR_W; c.height = SPR_H;
+    const g = c.getContext('2d'); g.translate(0, SPR_TOP);
+    drawLook(g, LOOKS[id], pose);
+    SPRITE_CACHE[k] = c;
+  }
+  return SPRITE_CACHE[k];
+}
+
+/* =========================================================
    RENDER SETUP
    ========================================================= */
 const ctx = canvas.getContext('2d');
@@ -249,7 +373,7 @@ function newRun(ci) {
     curSpeed: m.speed, curControl: m.control,
     camY: 0, height: 0, score: 0, coins: 0, shields: m.shields,
     platforms: [], coinsList: [], nextY: startY,
-    milestone: 0, rolls: [], luck: 0, luckGroup: 2, lockDir: 0, lastPlatX: W/2, inputBuf: [], toast: null, toastT: 0, t: 0
+    milestone: 0, rolls: [], luck: 0, luckGroup: 2, lockDir: 0, facing: 1, lastPlatX: W/2, inputBuf: [], toast: null, toastT: 0, t: 0
   };
   G.platforms.push({x: 0, y: startY, w: W, type:'normal'});
   spawnUntil(-H);
@@ -413,23 +537,27 @@ function draw() {
   ctx.fillStyle = '#e0b000';
   for (const c of G.coinsList) { ctx.beginPath(); ctx.arc(c.x, c.y, 7, 0, Math.PI*2); ctx.fill(); }
   const p = G.p;
-  ctx.fillStyle = G.ch.colour;
-  ctx.fillRect(p.x - p.w/2, p.y - p.h, p.w, p.h);
+  if (p.vx > 0.6) G.facing = 1; else if (p.vx < -0.6) G.facing = -1;
+  const spr = getSprite(G.ch.id, p.vy < 0 ? 'up' : 'down'), SW = SPR_W * 2, SH = SPR_H * 2;
+  const drawAt = x => {
+    ctx.save(); ctx.translate(Math.round(x), Math.round(p.y - SH + 2));
+    if (G.facing === -1) { ctx.translate(SW, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(spr, 0, 0, SW, SH); ctx.restore();
+  };
+  ctx.imageSmoothingEnabled = false;
+  drawAt(p.x - SW/2);
   if (!G.m.walls) {
-    if (p.x - p.w/2 < 0) ctx.fillRect(p.x - p.w/2 + W, p.y - p.h, p.w, p.h);   // wrap ghost
-    if (p.x + p.w/2 > W) ctx.fillRect(p.x - p.w/2 - W, p.y - p.h, p.w, p.h);
+    if (p.x - SW/2 < 0) drawAt(p.x - SW/2 + W);     // wrap ghost
+    if (p.x + SW/2 > W) drawAt(p.x - SW/2 - W);
   }
   if (G.m.dirLock) {               // commitment arrow above the head
-    const ay = p.y - p.h - 10;
+    const ay = p.y - SH - 4;
     ctx.fillStyle = G.lockDir ? '#111' : 'rgba(0,0,0,0.25)';
     ctx.beginPath();
     if (G.lockDir) { const d = G.lockDir; ctx.moveTo(p.x + d*9, ay); ctx.lineTo(p.x - d*6, ay - 7); ctx.lineTo(p.x - d*6, ay + 7); }
     else { ctx.arc(p.x, ay, 4, 0, Math.PI*2); }
     ctx.fill();
-    ctx.fillStyle = G.ch.colour;
   }
-  ctx.fillStyle = '#fff'; ctx.font = 'bold 14px monospace'; ctx.textAlign = 'center';
-  ctx.fillText(G.ch.name.replace('The ','')[0].toUpperCase(), p.x, p.y - p.h/2 + 5);
   ctx.restore();
 
   if (G.m.view) {   // Withdrawn: vignette around the player
@@ -496,7 +624,7 @@ function screenPlayer() {
 
 function screenChar() {
   show('<h2>Choose character</h2>' + CHARACTERS.map((c,i) =>
-    '<button data-i="'+i+'" class="'+(i===charIdx?'sel':'')+'"><b style="color:'+c.colour+'">&#9632;</b> ' +
+    '<button data-i="'+i+'" class="'+(i===charIdx?'sel':'')+'"><img src="'+getSprite(c.id,'down').toDataURL()+'" style="width:24px;height:40px;image-rendering:pixelated;float:left;margin:0 10px 0 0"> ' +
     esc(c.name) + '<br><span class="small">+ ' + esc(c.plus) + ' / - ' + esc(c.minus) + '. ' + esc(c.desc) + '</span></button>').join('') +
     '<div class="row"><button id="back">Back</button><button id="lb">Scores</button></div>');
   ui.querySelectorAll('button[data-i]').forEach(b => b.onclick = () => { charIdx = +b.dataset.i; startRun(); });
