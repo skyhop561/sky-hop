@@ -99,7 +99,8 @@ const PLAYERS = [
   {id:'p1', name:'JG', defaultChar:0}, {id:'p2', name:'GG', defaultChar:1},
   {id:'p3', name:'JS', defaultChar:2}, {id:'p4', name:'BS', defaultChar:3},
   {id:'p5', name:'DF', defaultChar:4}, {id:'p6', name:'NF', defaultChar:5},
-  {id:'p7', name:'JT', defaultChar:6}, {id:'p8', name:'PC', defaultChar:7}
+  {id:'p7', name:'JT', defaultChar:6}, {id:'p8', name:'PC', defaultChar:7},
+  {id:'p9', name:'AS', defaultChar:8}, {id:'p10', name:'ES', defaultChar:9}
 ];
 const RUNS_TO_UNLOCK_ALL = 3;                  // saved runs as your own character before others open up
 
@@ -152,7 +153,17 @@ const CHARACTERS = [
    mods:{shields:1, starValue:75},
    unlocks:[{name:'Spoonful of sugar', desc:'Stars worth 125',                         fn:m => { m.starValue = 125; }},
             {name:'Calm',        desc:'Humbugs move half as fast',                     fn:m => { m.enemySpeed = 0.5; }},
-            {name:'Second wind', desc:'Another fall save',                             fn:(m,G) => { G.shields++; }}]}
+            {name:'Second wind', desc:'Another fall save',                             fn:(m,G) => { G.shields++; }}]},
+  {id:'showjumper', name:'The show jumper', colour:'#2f78e8', plus:'Jumps 15% higher', minus:'Turns 25% slower',
+   mods:{jump:1.15, control:0.75},
+   unlocks:[{name:'Collected canter', desc:'Turning back to normal',                   fn:(m,G) => { m.control = 1; G.curControl = 1; }},
+            {name:'Lucky horseshoe', desc:'One fall save',                             fn:(m,G) => { G.shields++; }},
+            {name:'Puissance',   desc:'Jumps 30% higher',                              fn:(m,G) => { m.jump = 1.3; G.jumpV = TUNING.jumpVel * Math.sqrt(1.3); }}]},
+  {id:'dressage',  name:'The dressage rider', colour:'#e8689a', plus:'Turns 25% faster', minus:'Jumps 10% lower',
+   mods:{jump:0.9, control:1.25},
+   unlocks:[{name:'Lengthened stride', desc:'Jump height back to normal',              fn:(m,G) => { m.jump = 1; G.jumpV = TUNING.jumpVel; }},
+            {name:'Lucky horseshoe', desc:'One fall save',                             fn:(m,G) => { G.shields++; }},
+            {name:'Flying change', desc:'Turns 50% faster',                            fn:(m,G) => { m.control = 1.5; G.curControl = 1.5; }}]}
 ];
 
 /* =========================================================
@@ -164,7 +175,7 @@ const CHARACTERS = [
    offline. The publishable key is designed to be public: the
    database rules only allow adding and reading scores.
    ========================================================= */
-const GAME_VERSION = '1.3';
+const GAME_VERSION = '1.4';
 const ONLINE = {
   url: 'https://xpmmgatfpskfpfgyymng.supabase.co',
   key: 'sb_publishable_t3K4hQYlvkLlokbWrma4Mg_w1en9NZa'   // publishable key: public by design
@@ -296,6 +307,10 @@ const LOOKS = {
                legs:'#34507d', shoes:'#4a3626', prop:'d20' },
   animal:    { hair:'#1c140f', hairStyle:'dreads', top:'tee',      topA:'#262626', topB:'#1a1a1a', logo:'#bdbdbd', tattoo:'#3b5b85',
                legs:'#3d5a8a', shoes:'#111111', prop:'pom' },
+  showjumper:{ hair:'#d9b778', hairShade:'#b8954f', hairStyle:'long', hat:'helmet', hatA:'#4aa3ff', hatB:'#1d2a55', hatPom:'#ffffff',
+               top:'jacket', topA:'#2f78e8', topB:'#1f55b0', legs:'#efe6cf', shoes:'#141414', boots:true, prop:'crop' },
+  dressage:  { hair:'#d9b778', hairShade:'#b8954f', hairStyle:'mid', hat:'helmet', hatA:'#ff6fa8', hatB:'#2a1a24', hatPom:'#ffffff',
+               top:'jacket', topA:'#e8689a', topB:'#b8406f', legs:'#efe6cf', shoes:'#141414', boots:true, prop:'crop' },
   nanny:     { hair:'#cfcfcf', hairStyle:'bob',    top:'cardigan', topA:'#2f8f8a', topB:'#f4f1ea', trim:'#1f6b67',
                legs:'#a89a80', shoes:'#5a4632', prop:'teddy' }
 };
@@ -308,8 +323,10 @@ function drawLook(g, L, pose) {                 // pose: 'up' (rising) or 'down'
 
   // legs and shoes
   const legTop = L.top === 'dress' ? 19 : L.top === 'coat' ? 18 : 17;
-  if (pose === 'up') { r(5,legTop,2,20-legTop,L.legs); r(9,legTop,2,20-legTop,L.legs); r(4,20,3,2,L.shoes); r(9,20,3,2,L.shoes); }
-  else               { r(5,legTop,2,22-legTop,L.legs); r(9,legTop,2,22-legTop,L.legs); r(4,22,3,2,L.shoes); r(9,22,3,2,L.shoes); }
+  if (pose === 'up') { r(5,legTop,2,20-legTop,L.legs); r(9,legTop,2,20-legTop,L.legs); r(4,20,3,2,L.shoes); r(9,20,3,2,L.shoes);
+    if (L.boots) { r(5,18,2,2,L.shoes); r(9,18,2,2,L.shoes); } }
+  else               { r(5,legTop,2,22-legTop,L.legs); r(9,legTop,2,22-legTop,L.legs); r(4,22,3,2,L.shoes); r(9,22,3,2,L.shoes);
+    if (L.boots) { r(5,19,2,3,L.shoes); r(9,19,2,3,L.shoes); } }
 
   // arms
   const arm = (x,y,w,h,vertical) => {
@@ -327,6 +344,9 @@ function drawLook(g, L, pose) {                 // pose: 'up' (rising) or 'down'
     case 'knit':     r(4,10,8,7,L.topA); for (let y = 11; y < 16; y += 2) { p(5,y,L.topB); p(7,y+1,L.topB); p(9,y,L.topB); p(10,y+1,L.topB); }
                      r(4,16,8,1,L.topB); r(6,10,4,1,L.topB); break;
     case 'polo':     r(4,10,8,7,L.topA); p(5,10,L.topB); p(10,10,L.topB); r(7,10,2,1,B.skin); r(7,11,1,2,L.topB); p(8,11,'#cfcfcf'); break;
+    case 'plain':    r(4,10,8,7,L.topA); r(11,10,1,7,L.topB); r(6,10,4,1,L.topB); r(4,16,8,1,L.topB); break;
+    case 'jacket':   r(4,10,8,7,L.topA); r(4,16,8,1,L.topB); p(6,10,L.topB); p(9,10,L.topB); p(6,11,L.topB); p(9,11,L.topB);
+                     r(7,10,2,2,'#ffffff'); p(7,12,'#ffffff'); p(8,13,'#f2c230'); p(8,15,'#f2c230'); break;
     case 'tee':      r(4,10,8,7,L.topA); r(11,10,1,7,L.topB); r(7,10,2,1,B.skin);
                      if (L.logo) { r(6,12,4,2,L.logo); p(7,12,L.topA); p(8,13,L.topA); } break;
     case 'coat':     r(4,10,8,9,L.topA); r(7,10,2,9,L.topB); r(7,10,2,1,L.topA); p(5,15,L.topB); p(10,15,L.topB); r(4,10,1,9,L.topB); break;
@@ -349,6 +369,10 @@ function drawLook(g, L, pose) {                 // pose: 'up' (rising) or 'down'
     case 'plait':    r(3,1,10,2,L.hair); r(4,3,8,1,L.hair); r(3,3,1,4,L.hair); r(12,3,1,4,L.hair);
                      for (let y = 7; y < 16; y++) r(12 + (y % 2), y, 1, 1, y % 2 ? L.hair : '#2a190d');      // plait over the shoulder
                      p(13,16,'#e04a6a'); break;                                                            // hair tie
+    case 'long':     r(3,1,10,2,L.hair); r(4,3,8,1,L.hair); r(3,3,1,11,L.hair); r(12,3,1,11,L.hair); r(2,6,1,7,L.hair); r(13,6,1,7,L.hair);
+                     p(5,3,L.hairShade); p(9,3,L.hairShade); r(2,9,1,2,L.hairShade); r(13,10,1,2,L.hairShade); break;
+    case 'mid':      r(3,1,10,2,L.hair); r(4,3,8,1,L.hair); r(3,3,1,7,L.hair); r(12,3,1,7,L.hair);
+                     p(2,9,L.hair); p(13,9,L.hair); p(2,10,L.hairShade); p(13,10,L.hairShade); p(6,3,L.hairShade); p(10,3,L.hairShade); break;
     case 'dreads':   r(3,1,10,2,L.hair); r(4,3,8,1,L.hair);
                      [[2,3,9],[3,3,10],[12,3,10],[13,3,9],[4,4,1],[11,4,1]].forEach(([x,y,h]) => {
                        for (let i = 0; i < h; i++) p(x, y+i, i % 3 === 2 ? '#3a2a1f' : L.hair); });
@@ -357,6 +381,11 @@ function drawLook(g, L, pose) {                 // pose: 'up' (rising) or 'down'
   if (L.greys) { r(5,1,1,3,L.greys); r(9,1,1,2,L.greys); r(3,4,1,3,L.greys); r(12,5,1,3,L.greys); }
 
   // hats
+  if (L.hat === 'helmet') {                             // riding hat with a coloured peak
+    r(4,-1,8,1,L.hatA); r(3,0,10,3,L.hatA); p(5,0,'#ffffff'); p(6,-1,'#ffffff');      // silk cover with a shine
+    r(7,-1,2,4,L.hatB); r(3,3,10,1,L.hatB); p(13,3,L.hatB);                             // seam and peak
+    r(7,-3,2,2,L.hatPom);                                                                // pom-pom
+  }
   if (L.hat === 'chef') {
     r(4,-2,8,1,'#b9b9b9'); r(3,-1,10,2,'#ffffff'); r(4,-2,8,1,'#ffffff'); p(3,-2,'#b9b9b9'); p(12,-2,'#b9b9b9');
     r(2,-1,1,2,'#b9b9b9'); r(13,-1,1,2,'#b9b9b9'); r(4,1,8,2,'#e6e6e6'); r(4,3,8,1,'#b9b9b9'); p(7,-1,'#e9e9e9'); p(10,0,'#e9e9e9');
@@ -381,6 +410,14 @@ function drawLook(g, L, pose) {                 // pose: 'up' (rising) or 'down'
       r(11,14,4,3,'#7b4fd6'); r(12,13,2,1,'#7b4fd6'); r(12,17,2,1,'#5a36a8'); p(12,14,'#b79cf0'); p(13,15,'#ffffff'); break;
     case 'pom':
       r(0,20,4,3,'#e8963c'); r(1,18,3,3,'#f0a850'); p(1,17,'#e8963c'); p(3,17,'#e8963c'); p(2,19,'#222'); p(0,19,'#5a3a22'); p(4,20,'#f0a850'); break;
+    case 'crop':                                                      // riding crop with a leather flap
+      if (pose === 'up') { p(13,3,'#2a1d17'); p(14,2,'#2a1d17'); p(14,1,'#2a1d17'); p(15,0,'#2a1d17'); r(15,-2,1,2,'#7a4a26'); }
+      else { r(15,6,1,5,'#2a1d17'); r(15,4,1,2,'#7a4a26'); p(14,4,'#7a4a26'); } break;
+    case 'horseshoe':                                                  // lucky horseshoe in hand
+      if (pose === 'up') { r(12,0,1,3,'#b9bfc7'); r(14,0,1,3,'#b9bfc7'); r(12,3,3,1,'#8d949c'); p(13,1,'#ffffff'); }
+      else { r(13,13,1,3,'#b9bfc7'); r(15,13,1,3,'#b9bfc7'); r(13,16,3,1,'#8d949c'); p(13,14,'#ffffff'); } break;
+    case 'rosette':                                                    // pink show rosette pinned on
+      r(5,11,3,3,'#e0417a'); p(6,12,'#ffd24a'); p(5,11,'#ff9ac2'); r(5,14,1,3,'#e0417a'); r(7,14,1,3,'#b8285c'); break;
     case 'teddy':
       r(6,13,4,4,'#9a6a3c'); p(6,12,'#9a6a3c'); p(9,12,'#9a6a3c'); r(7,15,2,1,'#d7b48a'); p(7,14,'#222'); p(8,14,'#222'); break;
   }
